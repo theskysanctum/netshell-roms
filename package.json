@@ -1,0 +1,15 @@
+{
+  "name": "netshell-roms",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NetShell ROMs: scans the ROM root's platform folders and launches what it finds",
+  "main": "main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  }
+}

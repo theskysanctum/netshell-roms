@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+    <title>NetShell ROMs</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand">
+        <span class="mark">N</span>
+        <div>
+          <h1>NetShell ROMs</h1>
+          <p class="sub" id="core-line">Loading core…</p>
+        </div>
+      </div>
+      <div class="bar-actions">
+        <input id="filter" type="search" placeholder="Filter games" autocomplete="off" spellcheck="false" />
+        <button class="ghost" id="rescan">Rescan</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel">
+        <div class="row">
+          <label for="roms-root">ROM root</label>
+          <code id="roms-root">—</code>
+          <button class="ghost" id="pick-root">Choose…</button>
+        </div>
+        <p class="hint" id="summary">Scanning…</p>
+      </section>
+
+      <p class="empty" id="empty" hidden>
+        No ROMs found under this root. NetShell Setup creates the platform folders; drop dumps in the
+        folder for their platform and rescan.
+      </p>
+
+      <div class="platforms" id="platforms"></div>
+
+      <p class="error" id="error" hidden></p>
+    </main>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>
