@@ -6,6 +6,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('netshellRoms', {
+  accent: () => ipcRenderer.invoke('theme:accent'),
   state: () => ipcRenderer.invoke('roms:state'),
   pickRoot: () => ipcRenderer.invoke('roms:pick-root'),
   setEmulator: (slug) => ipcRenderer.invoke('roms:set-emulator', slug),
