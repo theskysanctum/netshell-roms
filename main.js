@@ -7,19 +7,19 @@
 //   core.EmulatorRegistry                     per-platform launcher, this app's own file
 //   core.wiring.detectEmulators               what is installed, from disk
 //
-// It keeps exactly two files, both under its own userData folder: roms.json (ROM root, plus
-// emulator paths picked by hand) and emulators.json (the registry). Nothing is shared with any
-// other NetShell program, and nothing is read from a sibling application.
+// It keeps its own files under its own userData folder: roms.json (emulator paths picked by hand)
+// and emulators.json (the registry). The folders are not its own — the games folder, the drive pools
+// and the emulators folder come from the shell's shared settings (paths.js), so a library on
+// another drive is the same library the launcher and the other programs read.
 
 const { app, BrowserWindow, dialog, ipcMain } = require('electron')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 
 const core = require('./vendor/netshell-core')
+const paths = require('./paths')
 
 const SMOKE = process.argv.includes('--smoke')
-const DEFAULT_ROOT = path.join(os.homedir(), 'NetShell', 'ROMs')
 
 app.setName('NetShell ROMs')
 
@@ -36,32 +36,37 @@ function registryFile() {
 }
 
 function defaultSettings() {
-  return { romsRoot: DEFAULT_ROOT, overrides: {} }
+  return { overrides: {} }
 }
 
 function currentSettings() {
-  if (settings !== null) return settings
-
-  try {
-    const parsed = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))
-    const defaults = defaultSettings()
-    settings = {
-      ...defaults,
-      ...parsed,
-      overrides: { ...defaults.overrides, ...(parsed.overrides || {}) },
+  if (settings === null) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))
+      const defaults = defaultSettings()
+      settings = {
+        ...defaults,
+        ...parsed,
+        overrides: { ...defaults.overrides, ...(parsed.overrides || {}) },
+      }
+    } catch {
+      settings = defaultSettings()
     }
-  } catch {
-    settings = defaultSettings()
   }
 
-  return settings
+  // The folders belong to Settings → Advanced, so they are read fresh each time rather than saved
+  // here: one choice covers every program, and a change made in the shell shows up on the next scan.
+  const shared = paths.read()
+  return { ...settings, romsRoot: shared.romsRoot, pools: shared.pools, emulatorsRoot: shared.emulatorsRoot }
 }
 
 function saveSettings(patch = {}) {
-  settings = { ...currentSettings(), ...patch }
+  // Only this app's own settings are stored here; the folders are the shell's.
+  const { romsRoot, pools, emulatorsRoot, ...own } = { ...currentSettings(), ...patch }
+  settings = own
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true })
   fs.writeFileSync(settingsFile(), `${JSON.stringify(settings, null, 2)}\n`)
-  return settings
+  return currentSettings()
 }
 
 function currentRegistry() {
@@ -70,25 +75,78 @@ function currentRegistry() {
 }
 
 function detectedEmulators() {
-  return core.wiring.detectEmulators({ overrides: currentSettings().overrides })
+  // One level into the shared emulators folder, which is where NetShell Store installs.
+  return core.wiring.detectEmulators({
+    overrides: currentSettings().overrides,
+    extraRoots: paths.emulatorRoots(),
+  })
 }
 
-/** The whole library: one entry per platform folder that actually holds something playable. */
+/** The folder a ROM was read from: the root its platform has to be launched against. */
+function rootFor(romPath) {
+  const file = path.resolve(romPath).toLowerCase()
+  return paths.romRoots().find((root) => {
+    const base = path.resolve(root).toLowerCase()
+    return file === base || file.startsWith(`${base}${path.sep}`)
+  }) || ''
+}
+
+/**
+ * The whole library: one entry per platform folder that actually holds something playable.
+ *
+ * The games folder and every drive pool are read as one library, so a collection split across
+ * drives is listed once, with all of its games.
+ */
 function scan() {
+  const found = detectedEmulators()
+  const roots = paths.romRoots()
+  const merged = new Map()
+  let coreVersion = null
+  let platformsKnown = 0
+  let totalGames = 0
+
+  for (const root of roots) {
+    let base
+    try {
+      base = core.library.scan({ romsRoot: root, registry: currentRegistry(), found })
+    } catch {
+      // A missing or unreadable pool costs its own games, not the rest of the library.
+      continue
+    }
+    if (coreVersion === null) {
+      coreVersion = base.coreVersion
+      platformsKnown = base.platformsKnown
+    }
+    totalGames += base.totalGames
+
+    for (const platform of base.platforms) {
+      const entry = merged.get(platform.slug)
+      if (entry === undefined) {
+        merged.set(platform.slug, { ...platform, folder: root, games: [...platform.games] })
+        continue
+      }
+      entry.games = [...entry.games, ...platform.games]
+      entry.count = entry.games.length
+      if (entry.launcher === null && platform.launcher !== null) entry.launcher = platform.launcher
+    }
+  }
+
   return {
     settings: currentSettings(),
-    ...core.library.scan({
-      romsRoot: currentSettings().romsRoot,
-      registry: currentRegistry(),
-      found: detectedEmulators(),
-    }),
+    romsRoot: roots[0],
+    roots,
+    coreVersion: coreVersion ?? core.platforms.coreVersion(),
+    platformsKnown: platformsKnown || core.platforms.all().length,
+    totalGames,
+    emulators: found.map((emulator) => ({ id: emulator.id, name: emulator.name, exePath: emulator.exePath })),
+    platforms: [...merged.values()].sort((a, b) => a.name.localeCompare(b.name)),
   }
 }
 
 /** Starts one ROM with the emulator its platform resolves to; the core owns the check and spawn. */
 function launch(slug, romPath) {
   return core.library.launch({
-    romsRoot: currentSettings().romsRoot,
+    romsRoot: rootFor(romPath),
     slug,
     romPath,
     registry: currentRegistry(),
@@ -101,14 +159,15 @@ function registerHandlers() {
 
   ipcMain.handle('roms:pick-root', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Choose the ROM root',
+      title: 'Choose the games folder',
       defaultPath: currentSettings().romsRoot,
       properties: ['openDirectory', 'createDirectory'],
     })
 
     if (result.canceled || result.filePaths.length === 0) return scan()
 
-    saveSettings({ romsRoot: result.filePaths[0] })
+    // Written to the shared settings, so every other NetShell program reads the same folder.
+    paths.write({ romsRoot: result.filePaths[0] })
     return scan()
   })
 
